@@ -35,7 +35,6 @@ class DataBase:
 
         return self.manager(sql, telegram_id, fetchone=True)
 
-
     def insert_information(self, telegram_id, contact):
         sql = '''INSERT INTO users (telegram_id, contact)
         VALUES (%s, %s)

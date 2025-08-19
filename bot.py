@@ -1,33 +1,14 @@
-import os
 from datetime import datetime
-
-from telebot import TeleBot, StateMemoryStorage, custom_filters
 from geopy.distance import geodesic
 from telebot.types import Message, CallbackQuery
-from database import DataBase
 from keyboards import *
-from dotenv import load_dotenv
 from access_utils import sub_checking
+from loader import bot, db, GROUP_ID
 from geo_location import get_locations
+from inline_keyboards import locations_pager_kb
 
-
-load_dotenv()
-TOKEN = os.getenv('TOKEN')
-DB_NAME = os.getenv('DB_NAME')
-DB_PASSWORD = os.getenv('DB_PASSWORD')
-DB_HOST = os.getenv('DB_HOST')
-DB_USER = os.getenv('DB_USER')
-
-GROUP_ID = os.getenv('GROUP_ID')
-
-db = DataBase(DB_NAME, DB_PASSWORD, DB_HOST, DB_USER)
-
-state_storage = StateMemoryStorage()
-
-bot = TeleBot(TOKEN, state_storage=state_storage)
-
-bot.add_custom_filter(custom_filters.StateFilter(bot))
-bot.add_custom_filter(custom_filters.ChatFilter())
+PAGE_SIZE = 3
+LOC_CACHE = {}
 
 
 @bot.message_handler(commands=['start'])
@@ -80,7 +61,6 @@ def handle_location(message):
     locations = get_locations()
 
     nearest = []
-
     for loc in locations:
         try:
             store_loc = (float(loc["Широта (lat)"]), float(loc["Долгота (lon)"]))
@@ -91,34 +71,65 @@ def handle_location(message):
             print(f"Ошибка при расчёте расстояния: {e}")
             continue
 
-    nearest = sorted(nearest, key=lambda x: x["distance"])[:3]
+    nearest = sorted(nearest, key=lambda x: x["distance"])
+    LOC_CACHE[message.chat.id] = nearest
 
-    if not nearest or nearest[0]["distance"] > 3000:
-        bot.send_message(
-            message.chat.id,
-            "К сожалению, поблизости нет магазинов в радиусе 3 км.",
-            reply_markup=main_menu()
-        )
+    if not nearest:
+        bot.send_message(message.chat.id, "Магазины не найдены.", reply_markup=main_menu())
         return
 
-    for loc in nearest:
+    _send_locations_page(message.chat.id, start=0)
+
+
+def _send_locations_page(chat_id: int, start: int):
+    data = LOC_CACHE.get(chat_id, [])
+    if not data:
+        bot.send_message(chat_id, "Магазины не найдены.", reply_markup=main_menu())
+        return
+
+    total = len(data)
+    start = max(0, min(start, total - 1))
+    page = data[start:start + PAGE_SIZE]
+
+    bot.send_message(
+        chat_id,
+        f"Ближайшие магазины ({start + 1}–{min(start + PAGE_SIZE, total)} из {total}):"
+    )
+
+    for i, loc in enumerate(page):
         name = loc["Название магазина"]
-        address = loc["Адрес"]
-        lat = loc["Широта (lat)"]
-        lon = loc["Долгота (lon)"]
+        address = loc.get("Адрес", "")
+        lat = float(loc["Широта (lat)"])
+        lon = float(loc["Долгота (lon)"])
         distance = int(loc["distance"])
 
-        text = f"🏪 {name} — {distance} м"
-        bot.send_message(message.chat.id, text)
-        bot.send_location(message.chat.id, latitude=lat, longitude=lon, reply_markup=main_menu())
+        bot.send_message(chat_id, f"🏪 {name} — {distance} м\n{address}" if address else f"🏪 {name} — {distance} м")
+
+        if i == len(page) - 1:
+            kb = locations_pager_kb(start, total)
+            bot.send_location(chat_id, latitude=lat, longitude=lon, reply_markup=kb)
+        else:
+            bot.send_location(chat_id, latitude=lat, longitude=lon)
 
 
-@bot.message_handler(func=lambda message: message.text == 'Главная меню')
-def reaction_back_button(message: Message):
-    chat_id = message.chat.id
+@bot.callback_query_handler(func=lambda c: c.data.startswith("locnext|"))
+def on_loc_next(call: CallbackQuery):
+    try:
+        start = int(call.data.split("|", 1)[1]) + PAGE_SIZE
+    except ValueError:
+        start = 0
+    _send_locations_page(call.message.chat.id, start)
+    bot.answer_callback_query(call.id)
 
-    bot.send_message(chat_id, "Вы вернулись в главное меню 🍓\nВыберите, с чем я могу вам помочь:",
-                     reply_markup=main_menu())
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("locprev|"))
+def on_loc_prev(call: CallbackQuery):
+    try:
+        start = int(call.data.split("|", 1)[1]) - PAGE_SIZE
+    except ValueError:
+        start = 0
+    _send_locations_page(call.message.chat.id, max(0, start))
+    bot.answer_callback_query(call.id)
 
 
 if __name__ == '__main__':

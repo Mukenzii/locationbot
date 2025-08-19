@@ -5,7 +5,7 @@ from inline_keyboards import channel_button
 
 def sub_checking(user_id, chat_id):
     if db.check_users(user_id):
-        bot.send_message(chat_id, "Добро пожаловать обратно! Пожалуйста, отправьте свою геолокацию 📍",
+        bot.send_message(chat_id, "Добро пожаловать! Отправьте ваше местоположение, чтобы мы могли показать вам наш ближайший магазин 📍",
                          reply_markup=location_button())
         return
 
@@ -15,7 +15,7 @@ def sub_checking(user_id, chat_id):
         bot.send_message(chat_id,
                          "✅ Спасибо за подписку!\n📱 Пожалуйста, отправьте свой номер телефона, нажав на кнопку ниже",
                          reply_markup=send_contact())
-        print("DEBUG:", member.status, member.user.id, member.user.username)
+
     else:
         bot.send_message(chat_id,
                          "❗️Чтобы продолжить, пожалуйста, подпишитесь на наш канал:\n@Strawberry_house_uz",
